@@ -3,7 +3,7 @@ import unittest
 
 from sigint_sim.config import FusionConfig
 from sigint_sim.fusion import score_pair
-from sigint_sim.geolocation import solve_bearings
+from sigint_sim.geolocation import ray_endpoint, solve_bearings
 from sigint_sim.models import Intercept, RFMetadata, Sensor
 
 
@@ -25,6 +25,13 @@ def make_intercept(sensor_id: int, bearing: float, transmission_id: int = 1) -> 
 
 
 class GeolocationTests(unittest.TestCase):
+    def test_ray_endpoint_uses_the_same_bearing_direction_as_geolocation(self) -> None:
+        sensor = Sensor(1, "S1", 500.0, 500.0, 1.0)
+        endpoint = ray_endpoint(sensor, 45.0, 1000.0)
+
+        self.assertAlmostEqual(endpoint[0], 1000.0)
+        self.assertAlmostEqual(endpoint[1], 0.0)
+
     def test_intersects_noisy_bearings_from_sensor_positions(self) -> None:
         target = (500.0, 500.0)
         sensors = {

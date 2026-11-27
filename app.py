@@ -12,6 +12,7 @@ import streamlit as st
 from sigint_sim.config import AppConfig, EmitterConfig, FusionConfig, SensorConfig
 from sigint_sim.database import Database
 from sigint_sim.engine import SimulationEngine
+from sigint_sim.geolocation import ray_endpoint as _ray_endpoint
 from sigint_sim.models import Sensor
 
 
@@ -43,22 +44,6 @@ def _initialize_session() -> None:
     st.session_state.sim_engine = engine
     st.session_state.last_tick = time.monotonic()
     st.session_state.selected_emission = None
-
-
-def _ray_endpoint(sensor: Sensor, bearing: float) -> tuple[float, float]:
-    angle = math.radians(bearing)
-    dx, dy = math.sin(angle), math.cos(angle)
-    distances = [float("inf")]
-    if dx > 0:
-        distances.append((WORLD_SIZE - sensor.x) / dx)
-    elif dx < 0:
-        distances.append((0.0 - sensor.x) / dx)
-    if dy > 0:
-        distances.append((WORLD_SIZE - sensor.y) / dy)
-    elif dy < 0:
-        distances.append((0.0 - sensor.y) / dy)
-    distance = min(value for value in distances if value >= 0)
-    return sensor.x + dx * distance, sensor.y + dy * distance
 
 
 def _scene_figure(engine: SimulationEngine) -> go.Figure:

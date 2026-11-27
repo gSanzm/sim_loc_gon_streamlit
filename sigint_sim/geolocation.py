@@ -8,6 +8,23 @@ from collections.abc import Sequence
 from .models import GeoSolution, Intercept, Sensor
 
 
+def ray_endpoint(sensor: Sensor, bearing: float, world_size: float) -> tuple[float, float]:
+    """Proyecta un bearing hasta el borde del plano cartesiano."""
+    angle = math.radians(bearing)
+    dx, dy = math.sin(angle), -math.cos(angle)
+    distances = [float("inf")]
+    if dx > 0:
+        distances.append((world_size - sensor.x) / dx)
+    elif dx < 0:
+        distances.append((0.0 - sensor.x) / dx)
+    if dy > 0:
+        distances.append((world_size - sensor.y) / dy)
+    elif dy < 0:
+        distances.append((0.0 - sensor.y) / dy)
+    distance = min(value for value in distances if value >= 0)
+    return sensor.x + dx * distance, sensor.y + dy * distance
+
+
 def solve_bearings(
     intercepts: Sequence[Intercept],
     sensor_positions: dict[int, Sensor],
