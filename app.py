@@ -53,7 +53,7 @@ def _scene_figure(engine: SimulationEngine) -> go.Figure:
             sensor = engine.sensors_by_id.get(trace.sensor_id)
             if sensor is None:
                 continue
-            end_x, end_y = _ray_endpoint(sensor, trace.bearing)
+            end_x, end_y = _ray_endpoint(sensor, trace.bearing, WORLD_SIZE)
             color = LOB_COLORS[(trace.fused_emission_id - 1) % len(LOB_COLORS)]
             figure.add_trace(go.Scatter(
                 x=[sensor.x, end_x],
