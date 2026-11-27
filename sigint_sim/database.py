@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import fields
+from functools import wraps
 from pathlib import Path
 import random
 import sqlite3
+from threading import RLock
 import time
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 from .config import AppConfig
 from .models import (
@@ -25,18 +27,31 @@ _RF_TYPES = {
     "status": "TEXT", "length": "INTEGER", "crc_errors": "INTEGER",
 }
 
+_T = TypeVar("_T")
+
+
+def _synchronized(method: Callable[..., _T]) -> Callable[..., _T]:
+    @wraps(method)
+    def wrapper(self: Database, *args: Any, **kwargs: Any) -> _T:
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
 
 class Database:
-    """Acceso síncrono a SQLite; la aplicación GUI utiliza un único hilo."""
+    """Acceso sincronizado a SQLite para una sesión de la aplicación."""
 
     def __init__(self, path: str | Path = "sigint_sim.sqlite3") -> None:
+        self._lock = RLock()
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(self.path)
+        self.connection = sqlite3.connect(self.path, check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute("PRAGMA foreign_keys = ON")
         self._create_schema()
 
+    @_synchronized
     def _create_schema(self) -> None:
         rf_columns = ", ".join(f"{name} {_RF_TYPES[name]}" for name in RF_FIELDS)
         transmission_rf_columns = rf_columns.replace("status TEXT", "rf_status TEXT")
@@ -110,12 +125,14 @@ class Database:
         """)
         self.connection.commit()
 
+    @_synchronized
     def load_config(self) -> AppConfig | None:
         row = self.connection.execute(
             "SELECT value FROM app_settings WHERE name = 'config'"
         ).fetchone()
         return AppConfig.from_json(row["value"]) if row else None
 
+    @_synchronized
     def save_config(self, config: AppConfig) -> None:
         self.connection.execute(
             "INSERT INTO app_settings(name, value) VALUES('config', ?) "
@@ -124,6 +141,7 @@ class Database:
         )
         self.connection.commit()
 
+    @_synchronized
     def recover_interrupted_run(self, now: float | None = None) -> None:
         """Cierra como interrumpidos los intervalos activos de una ejecución anterior."""
         now = time.time() if now is None else now
@@ -137,6 +155,7 @@ class Database:
         )
         self.connection.commit()
 
+    @_synchronized
     def sync_entities(self, config: AppConfig) -> tuple[list[Sensor], list[Emitter]]:
         """Actualiza el escenario manteniendo claves e historiales existentes."""
         sensors: list[Sensor] = []
@@ -202,6 +221,7 @@ class Database:
             values[name] = bool(values[name])
         return RFMetadata(**values)
 
+    @_synchronized
     def update_emitter_positions(self, emitters: list[Emitter]) -> None:
         self.connection.executemany(
             "UPDATE emitters SET x=?, y=?, heading_rad=? WHERE id=?",
@@ -209,6 +229,7 @@ class Database:
         )
         self.connection.commit()
 
+    @_synchronized
     def start_transmission(self, emitter: Emitter, now: float, duration: float) -> int:
         values = emitter.metadata.as_dict()
         columns = ", ".join("rf_status" if name == "status" else name for name in RF_FIELDS)
@@ -221,6 +242,7 @@ class Database:
         self.connection.commit()
         return int(cursor.lastrowid)
 
+    @_synchronized
     def end_transmission(self, transmission_id: int, now: float) -> None:
         self.connection.execute(
             "UPDATE transmissions SET timestamp_end=?, status='ended' WHERE id=?",
@@ -228,6 +250,7 @@ class Database:
         )
         self.connection.commit()
 
+    @_synchronized
     def insert_intercept(self, intercept: Intercept) -> int:
         columns = ", ".join(RF_FIELDS)
         placeholders = ", ".join("?" for _ in RF_FIELDS)
@@ -242,6 +265,7 @@ class Database:
         self.connection.commit()
         return int(cursor.lastrowid)
 
+    @_synchronized
     def create_fused_emission(self, timestamp: float, score: float = 100.0) -> int:
         cursor = self.connection.execute(
             "INSERT INTO fused_emissions(timestamp_start, status, fusion_score, intercept_count) "
@@ -250,6 +274,7 @@ class Database:
         self.connection.commit()
         return int(cursor.lastrowid)
 
+    @_synchronized
     def add_fused_member(self, fused_id: int, intercept_id: int, score: float) -> None:
         self.connection.execute(
             "INSERT INTO fused_intercept_members(fused_emission_id, intercept_id, correlation_score) "
@@ -268,6 +293,7 @@ class Database:
         )
         self.connection.commit()
 
+    @_synchronized
     def end_fused_emission(self, fused_id: int, now: float) -> None:
         self.connection.execute(
             "UPDATE fused_emissions SET status='ended', timestamp_end=? WHERE id=?",
@@ -275,6 +301,7 @@ class Database:
         )
         self.connection.commit()
 
+    @_synchronized
     def insert_geolocation(
         self, fused_id: int, now: float, x: float, y: float,
         rms_residual_deg: float, crossing_quality: float,
@@ -286,12 +313,14 @@ class Database:
         )
         self.connection.commit()
 
+    @_synchronized
     def active_emissions(self) -> list[sqlite3.Row]:
         return self.connection.execute(
             "SELECT id, timestamp_start, fusion_score, intercept_count "
             "FROM fused_emissions WHERE status='active' ORDER BY id DESC"
         ).fetchall()
 
+    @_synchronized
     def emission_history(self) -> list[sqlite3.Row]:
         """Devuelve emisiones fusionadas para elegir un historial de localización."""
         return self.connection.execute(
@@ -302,6 +331,7 @@ class Database:
             "GROUP BY f.id ORDER BY f.timestamp_start DESC, f.id DESC"
         ).fetchall()
 
+    @_synchronized
     def geolocation_history(self, fused_emission_id: int | None = None) -> list[sqlite3.Row]:
         """Lee soluciones históricas de una emisión concreta o de todas si se omite."""
         query = (
@@ -315,6 +345,7 @@ class Database:
             ).fetchall()
         return self.connection.execute(query + " ORDER BY timestamp").fetchall()
 
+    @_synchronized
     def clear_simulation_history(self) -> None:
         """Borra solo resultados de simulación, preservando configuración y entidades."""
         with self.connection:
@@ -324,11 +355,13 @@ class Database:
             self.connection.execute("DELETE FROM intercepts")
             self.connection.execute("DELETE FROM transmissions")
 
+    @_synchronized
     def counts(self) -> dict[str, int]:
         return {
             table: int(self.connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
             for table in ("transmissions", "intercepts", "fused_emissions", "geolocation_solutions")
         }
 
+    @_synchronized
     def close(self) -> None:
         self.connection.close()

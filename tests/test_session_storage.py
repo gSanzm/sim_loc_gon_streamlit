@@ -1,5 +1,7 @@
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
+from sigint_sim.config import AppConfig
 from sigint_sim.database import Database
 
 
@@ -8,25 +10,29 @@ class SessionStorageTests(unittest.TestCase):
         first = Database(":memory:")
         second = Database(":memory:")
         try:
-            first.connection.execute(
-                "INSERT INTO app_settings(name, value) VALUES('session', 'first')"
-            )
-            first.connection.commit()
+            first.save_config(AppConfig(metadata_noise_pct=12.0))
 
-            self.assertEqual(
-                first.connection.execute(
-                    "SELECT value FROM app_settings WHERE name='session'"
-                ).fetchone()["value"],
-                "first",
-            )
-            self.assertIsNone(
-                second.connection.execute(
-                    "SELECT value FROM app_settings WHERE name='session'"
-                ).fetchone()
-            )
+            self.assertEqual(first.load_config().metadata_noise_pct, 12.0)
+            self.assertIsNone(second.load_config())
         finally:
             first.close()
             second.close()
+
+    def test_database_operations_are_safe_across_threads(self) -> None:
+        database = Database(":memory:")
+        try:
+            def read_and_write(index: int) -> dict[str, int]:
+                database.save_config(AppConfig(metadata_noise_pct=float(index % 50)))
+                self.assertIsNotNone(database.load_config())
+                return database.counts()
+
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                results = list(executor.map(read_and_write, range(100)))
+
+            self.assertEqual(len(results), 100)
+            self.assertTrue(all(result == database.counts() for result in results))
+        finally:
+            database.close()
 
 
 if __name__ == "__main__":
